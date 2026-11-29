@@ -1,0 +1,12 @@
+{
+  "name": "university-platform",
+  "private": true,
+  "workspaces": ["backend", "apps/*", "packages/*"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "setup": "npm run setup -w backend",
+    "dev:backend": "npm run start:dev -w backend",
+    "test": "npm run test -w backend",
+    "test:db": "npm run test:db -w backend"
+  }
+}

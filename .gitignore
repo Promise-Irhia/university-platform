@@ -1,0 +1,14 @@
+node_modules
+dist
+.env
+.env.*
+!.env.example
+.expo
+*.log
+# Files people upload (assignments, materials, timetable originals) must never be committed.
+uploads
+backend/uploads
+# Database backups
+*.dump
+*.bak
+test-accounts*.csv

@@ -1,0 +1,143 @@
+# ==========================================
+# PART 1: Authenticate and get the Admin Token
+# ==========================================
+$login = Invoke-RestMethod -Uri "http://localhost:3000/auth/login" -Method Post -ContentType "application/json" -Body '{"email":"admin@example.com","password":"ChangeThisPassword123"}'
+
+$token = $login.accessToken
+Write-Host "Success! Token length: $($token.Length)"
+
+
+# ==========================================
+# PART 2: Dynamically Get the Student UUID
+# ==========================================
+# Fetch all students and pick the one you need (e.g., filtering by name, or just taking the first one)
+$students = Invoke-RestMethod -Uri "http://localhost:3000/admin/students" -Headers @{ Authorization="Bearer $token" }
+
+# Let's find a student named "Ada" (or choose another way to filter)
+$targetStudent = $students | Where-Object { $_.firstName -eq "Ada" }
+
+if (-not $targetStudent) {
+    Write-Error "Student not found!"
+    exit
+}
+
+$studentId = $targetStudent.id
+Write-Host "Found Student ID (UUID): $studentId"
+
+
+# ==========================================
+# PART 3: Update Student Academic Info
+# ==========================================
+$body = @{
+    currentLevel = 500
+    cohort       = "CEG-500-A"
+} | ConvertTo-Json
+
+$updatedStudent = Invoke-RestMethod -Uri "http://localhost:3000/admin/students/$studentId/academic" `
+-Method Patch `
+-Headers @{
+    Authorization = "Bearer $token"
+} `
+-ContentType "application/json" `
+-Body $body
+
+# Output the result
+$updatedStudent | Format-List id, firstName, lastName, currentLevel, cohort, updatedAt
+
+
+
+
+
+
+
+
+# 1. Authenticate to get the token
+$login = Invoke-RestMethod -Uri "http://localhost:3000/auth/login" -Method Post -ContentType "application/json" -Body '{"email":"admin@example.com","password":"ChangeThisPassword123"}'
+$token = $login.accessToken
+
+# 2. Define the list of Student UUIDs you want to update
+$studentIds = @(
+    "98e783dd-2749-4ec1-832c-80a106d60bf1",
+    "another-student-uuid-here-2",
+    "another-student-uuid-here-3"
+)
+
+# 3. Define the update payload
+$body = @{
+    currentLevel = 500
+    cohort       = "CEG-500-A"
+} | ConvertTo-Json
+
+# 4. Loop through each student and update their academic record
+foreach ($id in $studentIds) {
+    try {
+        $response = Invoke-RestMethod -Uri "http://localhost:3000/admin/students/$id/academic" `
+        -Method Patch `
+        -Headers @{ Authorization = "Bearer $token" } `
+        -ContentType "application/json" `
+        -Body $body
+        
+        Write-Host "Successfully updated student: $id" -ForegroundColor Green
+    }
+    catch {
+        Write-Host "Failed to update student $id : $_" -ForegroundColor Red
+    }
+}
+
+
+
+
+
+# 1. Authenticate to get the token
+$login = Invoke-RestMethod -Uri "http://localhost:3000/auth/login" -Method Post -ContentType "application/json" -Body '{"email":"admin@example.com","password":"ChangeThisPassword123"}'
+$token = $login.accessToken
+
+# 2. Fetch all students
+$students = Invoke-RestMethod -Uri "http://localhost:3000/admin/students" -Headers @{ Authorization = "Bearer $token" }
+
+# 3. Filter students (e.g., everyone currently at level 400)
+$targetStudents = $students | Where-Object { $_.currentLevel -eq 400 }
+
+Write-Host "Found $($targetStudents.Count) students to update."
+
+# 4. Loop through the filtered students and update them
+foreach ($student in $targetStudents) {
+    $body = @{
+        currentLevel = 500
+        cohort       = "CEG-500-A"
+    } | ConvertTo-Json
+
+    try {
+        Invoke-RestMethod -Uri "http://localhost:3000/admin/students/$($student.id)/academic" `
+        -Method Patch `
+        -Headers @{ Authorization = "Bearer $token" } `
+        -ContentType "application/json" `
+        -Body $body
+
+        Write-Host "Updated student: $($student.firstName) $($student.lastName)" -ForegroundColor Green
+    }
+    catch {
+        Write-Host "Failed to update $($student.id): $_" -ForegroundColor Red
+    }
+}
+
+
+
+
+
+
+
+
+
+
+to get students uuid
+PS D:\UNIVERSITY-PLATFORM> $students = Invoke-RestMethod -Uri "http://localhost:3000/admin/students" -Headers @{ Authorization="Bearer $token" }
+>> $students | Format-Table id, matricCode
+
+ to get admin token
+PS D:\UNIVERSITY-PLATFORM> $login = Invoke-RestMethod -Uri "http://localhost:3000/auth/login" -Method Post -ContentType "application/json" -Body '{"email":"admin@example.com","password":"ChangeThisPassword123"}'
+>>
+>> $login
+
+
+

@@ -1,0 +1,998 @@
+
+
+====================
+backend\prisma\schema.prisma
+====================
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ───────────── Enums ─────────────
+enum UserRole {
+  STUDENT
+  LECTURER
+  ADMIN
+}
+enum UserStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+enum PersonStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  GRADUATED
+  WITHDRAWN
+}
+enum IdKind {
+  STUDENT
+  LECTURER
+}
+enum YearFormat {
+  YY
+  YYYY
+  NONE
+}
+enum YearSource {
+  CALENDAR_YEAR
+  ACADEMIC_SESSION_START
+}
+enum SourceType {
+  POSTGRESQL
+  MYSQL
+  MSSQL
+  ORACLE
+  API
+  FILE_IMPORT
+}
+enum SyncStatus {
+  RUNNING
+  SUCCEEDED
+  PARTIAL
+  FAILED
+}
+enum FieldOwner {
+  INSTITUTION
+  PLATFORM
+}
+
+// ───────────── Institution & ID config ─────────────
+model Institution {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  code      String   @unique
+  settings  Json     @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  faculties    Faculty[]
+  departments  Department[]
+  programmes   Programme[]
+  users        User[]
+  students     Student[]
+  lecturers    Lecturer[]
+  roles        Role[]
+  idConfigs    IdGenerationConfig[]
+  idSequences  IdSequence[]
+  idHistory    IdGenerationHistory[]
+  integrations IntegrationConfig[]
+  auditLogs    AuditLog[]
+  academicSessions AcademicSession[]
+  semesters Semester[]
+  courses Course[]
+  offerings CourseOffering[]
+  registrations CourseRegistration[]
+  courseHistories StudentCourseHistory[]
+  creditPolicies CreditLoadPolicy[]
+  creditOverrides CreditLoadOverride[]
+  lecturerAssignments LecturerCourseAssignment[]
+}
+
+// Versioned: a config change creates a new row; old rows are kept.
+model IdGenerationConfig {
+  id            String     @id @default(uuid()) @db.Uuid
+  institutionId String     @db.Uuid
+  kind          IdKind
+  prefix        String
+  separator     String     @default("-")
+  yearFormat    YearFormat
+  yearSource    YearSource @default(CALENDAR_YEAR)
+  sequenceLength Int
+  isActive      Boolean    @default(true)
+  createdById   String?    @db.Uuid
+  createdAt     DateTime   @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  @@index([institutionId, kind, isActive])
+}
+
+// One counter per institution + kind + year bucket ("" when year is not used).
+model IdSequence {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  kind          IdKind
+  yearKey       String   @default("")
+  lastValue     BigInt   @default(0)
+  updatedAt     DateTime @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  @@unique([institutionId, kind, yearKey])
+}
+
+// Append-only record of every ID ever issued. IDs are never reused.
+model IdGenerationHistory {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  kind          IdKind
+  generatedId   String
+  configId      String   @db.Uuid
+  generatedAt   DateTime @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  @@unique([institutionId, kind, generatedId])
+}
+
+// ───────────── Users, sessions, RBAC ─────────────
+model User {
+  id             String     @id @default(uuid()) @db.Uuid
+  institutionId  String     @db.Uuid
+  email          String
+  passwordHash   String
+  role           UserRole
+  status         UserStatus @default(PENDING)
+  mfaEnabled     Boolean    @default(false)
+  mfaSecretEnc   String?
+  failedLogins   Int        @default(0)
+  lockedUntil    DateTime?
+  lastLoginAt    DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  student     Student?
+  lecturer    Lecturer?
+  sessions    Session[]
+  resetTokens PasswordResetToken[]
+  roleAssignments UserRoleAssignment[]
+
+  @@unique([institutionId, email])
+}
+
+model Session {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  refreshTokenHash String
+  deviceLabel      String?
+  ipAddress        String?
+  userAgent        String?
+  createdAt        DateTime  @default(now())
+  expiresAt        DateTime
+  revokedAt        DateTime?
+
+  user User @relation(fields: [userId], references: [id])
+  @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+  @@index([userId])
+}
+
+model Role {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  name          String
+  description   String?
+  isSystem      Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  permissions RolePermission[]
+  assignments UserRoleAssignment[]
+  @@unique([institutionId, name])
+}
+
+model Permission {
+  id          String  @id @default(uuid()) @db.Uuid
+  key         String  @unique // e.g. "student.read", "idconfig.update"
+  description String?
+
+  roles RolePermission[]
+}
+
+model RolePermission {
+  roleId       String @db.Uuid
+  permissionId String @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id])
+  permission Permission @relation(fields: [permissionId], references: [id])
+  @@id([roleId, permissionId])
+}
+
+model UserRoleAssignment {
+  userId     String   @db.Uuid
+  roleId     String   @db.Uuid
+  assignedAt DateTime @default(now())
+  assignedBy String?  @db.Uuid
+
+  user User @relation(fields: [userId], references: [id])
+  role Role @relation(fields: [roleId], references: [id])
+  @@id([userId, roleId])
+}
+
+// ───────────── Academic structure (Phase 1 subset) ─────────────
+model Faculty {
+  id             String   @id @default(uuid()) @db.Uuid
+  institutionId  String   @db.Uuid
+  name           String
+  code           String
+  isActive       Boolean  @default(true)
+  sourceSystem   String?
+  sourceRecordId String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  departments Department[]
+  @@unique([institutionId, code])
+  @@unique([institutionId, sourceSystem, sourceRecordId])
+}
+
+model Department {
+  id             String   @id @default(uuid()) @db.Uuid
+  institutionId  String   @db.Uuid
+  facultyId      String   @db.Uuid
+  name           String
+  code           String
+  isActive       Boolean  @default(true)
+  sourceSystem   String?
+  sourceRecordId String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  faculty     Faculty     @relation(fields: [facultyId], references: [id])
+  programmes  Programme[]
+  lecturers   Lecturer[]
+  courses Course[]
+  creditPolicies CreditLoadPolicy[]
+  @@unique([institutionId, code])
+  @@unique([institutionId, sourceSystem, sourceRecordId])
+}
+
+model Programme {
+  id             String   @id @default(uuid()) @db.Uuid
+  institutionId  String   @db.Uuid
+  departmentId   String   @db.Uuid
+  name           String
+  code           String
+  durationYears  Int?
+  entryLevel     Int      @default(100)
+  matricCode     String?
+  isActive       Boolean  @default(true)
+  sourceSystem   String?
+  sourceRecordId String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  department  Department  @relation(fields: [departmentId], references: [id])
+  students    Student[]
+  offeringTargets OfferingTarget[]
+  creditPolicies CreditLoadPolicy[]
+  @@unique([institutionId, code])
+  @@unique([institutionId, matricCode])
+  @@unique([institutionId, sourceSystem, sourceRecordId])
+}
+
+// ───────────── Students & lecturers ─────────────
+model Student {
+  id             String       @id @default(uuid()) @db.Uuid
+  institutionId  String       @db.Uuid
+  userId         String       @unique @db.Uuid
+  universityId   String       // platform-generated public ID
+  matricNumber   String?      // official, supplied by institution
+  firstName      String
+  lastName       String
+  otherNames     String?
+  programmeId    String?      @db.Uuid
+  currentLevel   Int?
+  status         PersonStatus @default(ACTIVE)
+  sourceSystem   String?
+  sourceRecordId String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  user        User        @relation(fields: [userId], references: [id])
+  programme   Programme?  @relation(fields: [programmeId], references: [id])
+
+  registrations CourseRegistration[]
+  courseHistory StudentCourseHistory[]
+  creditOverrides CreditLoadOverride[]
+  @@unique([institutionId, universityId])
+  @@unique([institutionId, matricNumber])
+  @@unique([institutionId, sourceSystem, sourceRecordId])
+  @@index([programmeId])
+}
+
+model Lecturer {
+  id             String       @id @default(uuid()) @db.Uuid
+  institutionId  String       @db.Uuid
+  userId         String       @unique @db.Uuid
+  universityId   String
+  staffNumber    String?
+  firstName      String
+  lastName       String
+  departmentId   String?      @db.Uuid
+  status         PersonStatus @default(ACTIVE)
+  sourceSystem   String?
+  sourceRecordId String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  user        User        @relation(fields: [userId], references: [id])
+  department  Department? @relation(fields: [departmentId], references: [id])
+
+  assignments LecturerCourseAssignment[]
+  @@unique([institutionId, universityId])
+  @@unique([institutionId, staffNumber])
+  @@unique([institutionId, sourceSystem, sourceRecordId])
+}
+
+// ───────────── Audit (hash-chained, append-only) ─────────────
+model AuditLog {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  seq           BigInt   @default(autoincrement())
+  actorUserId   String?  @db.Uuid
+  action        String
+  entityType    String?
+  entityId      String?
+  before        Json?
+  after         Json?
+  reason        String?
+  ipAddress     String?
+  prevHash      String?
+  hash          String
+  createdAt     DateTime @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  @@unique([seq])
+  @@index([institutionId, entityType, entityId])
+  @@index([actorUserId])
+}
+
+// ───────────── Integration & synchronization ─────────────
+model IntegrationConfig {
+  id                String     @id @default(uuid()) @db.Uuid
+  institutionId     String     @db.Uuid
+  name              String
+  sourceType        SourceType
+  connectionEnc     String     // encrypted connection details
+  mapping           Json       @default("{}")  // source→canonical field mapping
+  fieldOwnership    Json       @default("{}")  // field → FieldOwner
+  readOnly          Boolean    @default(true)
+  syncSchedule      String?    // cron expression
+  isActive          Boolean    @default(false)
+  lastSuccessfulSyncAt DateTime?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  runs        SyncRun[]
+  checkpoints SyncCheckpoint[]
+  @@unique([institutionId, name])
+}
+
+model SyncRun {
+  id            String     @id @default(uuid()) @db.Uuid
+  integrationId String     @db.Uuid
+  status        SyncStatus @default(RUNNING)
+  trigger       String     // "manual" | "scheduled"
+  startedAt     DateTime   @default(now())
+  finishedAt    DateTime?
+  recordsSeen   Int        @default(0)
+  recordsCreated Int       @default(0)
+  recordsUpdated Int       @default(0)
+  recordsFailed Int        @default(0)
+
+  integration IntegrationConfig @relation(fields: [integrationId], references: [id])
+  failures    SyncFailure[]
+  @@index([integrationId, startedAt])
+}
+
+model SyncCheckpoint {
+  id            String   @id @default(uuid()) @db.Uuid
+  integrationId String   @db.Uuid
+  entity        String   // "student" | "lecturer" | "department" ...
+  cursor        String
+  updatedAt     DateTime @updatedAt
+
+  integration IntegrationConfig @relation(fields: [integrationId], references: [id])
+  @@unique([integrationId, entity])
+}
+
+model SyncFailure {
+  id             String   @id @default(uuid()) @db.Uuid
+  syncRunId      String   @db.Uuid
+  entity         String
+  sourceRecordId String?
+  error          String
+  payload        Json?
+  resolvedAt     DateTime?
+  createdAt      DateTime @default(now())
+
+  syncRun SyncRun @relation(fields: [syncRunId], references: [id])
+  @@index([syncRunId])
+}
+
+// ───────────── Phase 3: academic registration ─────────────
+enum CourseCategory {
+  COMPULSORY
+  ELECTIVE
+  OPTIONAL
+}
+enum RegistrationStatus {
+  REGISTERED
+  DROPPED
+}
+enum CourseOutcome {
+  PASSED
+  FAILED
+  INCOMPLETE
+  EXEMPTED
+  TRANSFERRED
+}
+
+model AcademicSession {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  name          String
+  startDate     DateTime
+  endDate       DateTime
+  createdAt     DateTime @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  semesters   Semester[]
+  @@unique([institutionId, name])
+}
+
+model Semester {
+  id                   String    @id @default(uuid()) @db.Uuid
+  institutionId        String    @db.Uuid
+  sessionId            String    @db.Uuid
+  name                 String
+  number               Int
+  startDate            DateTime
+  endDate              DateTime
+  isCurrent            Boolean   @default(false)
+  registrationOpensAt  DateTime?
+  registrationClosesAt DateTime?
+  createdAt            DateTime  @default(now())
+
+  institution     Institution        @relation(fields: [institutionId], references: [id])
+  session         AcademicSession    @relation(fields: [sessionId], references: [id])
+  offerings       CourseOffering[]
+  registrations   CourseRegistration[]
+  creditPolicies  CreditLoadPolicy[]
+  creditOverrides CreditLoadOverride[]
+  @@unique([sessionId, number])
+}
+
+// Permanent catalogue entry.
+model Course {
+  id             String   @id @default(uuid()) @db.Uuid
+  institutionId  String   @db.Uuid
+  departmentId   String?  @db.Uuid
+  code           String
+  title          String
+  credits        Int
+  isActive       Boolean  @default(true)
+  sourceSystem   String?
+  sourceRecordId String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  institution   Institution          @relation(fields: [institutionId], references: [id])
+  department    Department?          @relation(fields: [departmentId], references: [id])
+  prerequisites CoursePrerequisite[] @relation("CourseToPrereq")
+  requiredBy    CoursePrerequisite[] @relation("PrereqToCourse")
+  offerings     CourseOffering[]
+  registrations CourseRegistration[]
+  histories     StudentCourseHistory[]
+  @@unique([institutionId, code])
+  @@unique([institutionId, sourceSystem, sourceRecordId])
+}
+
+model CoursePrerequisite {
+  courseId       String @db.Uuid
+  prerequisiteId String @db.Uuid
+
+  course       Course @relation("CourseToPrereq", fields: [courseId], references: [id])
+  prerequisite Course @relation("PrereqToCourse", fields: [prerequisiteId], references: [id])
+  @@id([courseId, prerequisiteId])
+}
+
+// A course being taught in one semester.
+model CourseOffering {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  courseId      String   @db.Uuid
+  semesterId    String   @db.Uuid
+  isOpen        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  institution   Institution              @relation(fields: [institutionId], references: [id])
+  course        Course                   @relation(fields: [courseId], references: [id])
+  semester      Semester                 @relation(fields: [semesterId], references: [id])
+  targets       OfferingTarget[]
+  registrations CourseRegistration[]
+  assignments   LecturerCourseAssignment[]
+  @@unique([courseId, semesterId])
+}
+
+// Which programme + level an offering is meant for, and in what category.
+model OfferingTarget {
+  id          String         @id @default(uuid()) @db.Uuid
+  offeringId  String         @db.Uuid
+  programmeId String         @db.Uuid
+  level       Int
+  category    CourseCategory
+
+  offering  CourseOffering @relation(fields: [offeringId], references: [id])
+  programme Programme      @relation(fields: [programmeId], references: [id])
+  @@unique([offeringId, programmeId, level])
+  @@index([programmeId, level])
+}
+
+model CourseRegistration {
+  id            String             @id @default(uuid()) @db.Uuid
+  institutionId String             @db.Uuid
+  studentId     String             @db.Uuid
+  offeringId    String             @db.Uuid
+  semesterId    String             @db.Uuid
+  courseId      String             @db.Uuid
+  credits       Int
+  category      CourseCategory
+  isCarryover   Boolean            @default(false)
+  status        RegistrationStatus @default(REGISTERED)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  droppedAt     DateTime?
+
+  institution Institution    @relation(fields: [institutionId], references: [id])
+  student     Student        @relation(fields: [studentId], references: [id])
+  offering    CourseOffering @relation(fields: [offeringId], references: [id])
+  semester    Semester       @relation(fields: [semesterId], references: [id])
+  course      Course         @relation(fields: [courseId], references: [id])
+  @@unique([studentId, offeringId])
+  @@index([semesterId, studentId])
+  @@index([offeringId])
+}
+
+model StudentCourseHistory {
+  id            String        @id @default(uuid()) @db.Uuid
+  institutionId String        @db.Uuid
+  studentId     String        @db.Uuid
+  courseId      String        @db.Uuid
+  sessionLabel  String
+  outcome       CourseOutcome
+  grade         String?
+  score         Float?
+  attemptNo     Int           @default(1)
+  recordedById  String?       @db.Uuid
+  createdAt     DateTime      @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  student     Student     @relation(fields: [studentId], references: [id])
+  course      Course      @relation(fields: [courseId], references: [id])
+  @@index([studentId, courseId])
+}
+
+// Null scope fields mean "applies to all". The most specific matching policy wins.
+model CreditLoadPolicy {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  semesterId    String?  @db.Uuid
+  programmeId   String?  @db.Uuid
+  departmentId  String?  @db.Uuid
+  level         Int?
+  minCredits    Int
+  maxCredits    Int
+  isActive      Boolean  @default(true)
+  createdById   String?  @db.Uuid
+  createdAt     DateTime @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  semester    Semester?   @relation(fields: [semesterId], references: [id])
+  programme   Programme?  @relation(fields: [programmeId], references: [id])
+  department  Department? @relation(fields: [departmentId], references: [id])
+}
+
+model CreditLoadOverride {
+  id            String    @id @default(uuid()) @db.Uuid
+  institutionId String    @db.Uuid
+  studentId     String    @db.Uuid
+  semesterId    String    @db.Uuid
+  maxCredits    Int
+  reason        String
+  expiresAt     DateTime?
+  isActive      Boolean   @default(true)
+  createdById   String    @db.Uuid
+  createdAt     DateTime  @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  student     Student     @relation(fields: [studentId], references: [id])
+  semester    Semester    @relation(fields: [semesterId], references: [id])
+  @@index([studentId, semesterId])
+}
+
+model LecturerCourseAssignment {
+  id            String    @id @default(uuid()) @db.Uuid
+  institutionId String    @db.Uuid
+  lecturerId    String    @db.Uuid
+  offeringId    String    @db.Uuid
+  isActive      Boolean   @default(true)
+  assignedById  String?   @db.Uuid
+  assignedAt    DateTime  @default(now())
+  endedAt       DateTime?
+
+  institution Institution    @relation(fields: [institutionId], references: [id])
+  lecturer    Lecturer       @relation(fields: [lecturerId], references: [id])
+  offering    CourseOffering @relation(fields: [offeringId], references: [id])
+  @@unique([lecturerId, offeringId])
+}
+
+
+====================
+mobile\app\register.tsx
+====================
+import { useRouter } from 'expo-router';
+import React, { useEffect, useState } from 'react';
+import { Alert, Pressable, Text, View } from 'react-native';
+import { api } from '../lib/api';
+import { Badge, Btn, Card, ErrorText, Field, Heading, Muted, Screen, Title, colors } from '../lib/ui';
+
+interface Programme { id: string; name: string; code: string; department: string; faculty: string }
+
+export default function Register() {
+  const router = useRouter();
+  const [f, setF] = useState({ firstName: '', lastName: '', email: '', password: '', matricNumber: '' });
+  const [programmes, setProgrammes] = useState<Programme[]>([]);
+  const [manualId, setManualId] = useState('');
+  const [detected, setDetected] = useState<{ id: string; name: string } | null>(null);
+  const [filter, setFilter] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof f) => (v: string) => setF({ ...f, [k]: v });
+
+  useEffect(() => {
+    api<Programme[]>('/auth/programmes', { auth: false }).then(setProgrammes).catch((e) => setError(e.message));
+  }, []);
+
+  // Ask the server which programme the matric number belongs to (after a short pause in typing).
+  useEffect(() => {
+    const m = f.matricNumber.trim();
+    if (!m) { setDetected(null); return; }
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      try {
+        const d = await api<any>(`/auth/programmes/detect?matric=${encodeURIComponent(m)}`, { auth: false });
+        if (!cancelled) setDetected(d.programmeId ? { id: d.programmeId, name: d.name } : null);
+      } catch { if (!cancelled) setDetected(null); }
+    }, 500);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [f.matricNumber]);
+
+  const programmeId = detected?.id ?? manualId;
+  const shown = programmes.filter((p) => `${p.name} ${p.code} ${p.department} ${p.faculty}`.toLowerCase().includes(filter.toLowerCase())).slice(0, 8);
+
+  const submit = async () => {
+    setBusy(true); setError('');
+    try {
+      const body: any = { firstName: f.firstName.trim(), lastName: f.lastName.trim(), email: f.email.trim().toLowerCase(), password: f.password, programmeId };
+      if (f.matricNumber.trim()) body.matricNumber = f.matricNumber.trim();
+      const d = await api<any>('/auth/register', { body, auth: false });
+      Alert.alert('Account created', `Your university ID is ${d.universityId}.\nCourse of study: ${d.programme}.`, [{ text: 'Sign in', onPress: () => router.replace('/login' as any) }]);
+    } catch (e: any) { setError(e.message); } finally { setBusy(false); }
+  };
+
+  return (
+    <Screen>
+      <Title>Create student account</Title>
+      <Muted style={{ marginBottom: 14 }}>Your university ID is generated automatically.</Muted>
+      <Card>
+        <Field label="First name" value={f.firstName} onChangeText={set('firstName')} autoCapitalize="words" />
+        <Field label="Last name" value={f.lastName} onChangeText={set('lastName')} autoCapitalize="words" />
+        <Field label="Email" value={f.email} onChangeText={set('email')} keyboardType="email-address" />
+        <Field label="Matriculation number (e.g. 19/CEG/001)" value={f.matricNumber} onChangeText={set('matricNumber')} autoCapitalize="characters" />
+
+        <Text style={{ fontSize: 13, color: colors.muted, marginBottom: 6 }}>Course of study</Text>
+        {detected ? (
+          <View style={{ marginBottom: 12 }}>
+            <Badge text="DETECTED FROM YOUR MATRIC NUMBER" tone="ok" />
+            <Text style={{ fontWeight: '700', color: colors.text, marginTop: 6 }}>{detected.name}</Text>
+          </View>
+        ) : (
+          <View style={{ marginBottom: 12 }}>
+            {f.matricNumber.trim() ? <Muted style={{ marginBottom: 6 }}>We could not tell your course from the matric number. Please choose it below.</Muted> : null}
+            <Field label="Search courses of study" value={filter} onChangeText={setFilter} />
+            {shown.map((p) => (
+              <Pressable key={p.id} onPress={() => setManualId(p.id)}>
+                <Card style={{ marginBottom: 6, borderWidth: manualId === p.id ? 2 : 1, borderColor: manualId === p.id ? colors.primary : colors.border }}>
+                  <Text style={{ fontWeight: '700', color: colors.text }}>{p.name}</Text>
+                  <Muted>{p.faculty}</Muted>
+                </Card>
+              </Pressable>
+            ))}
+            {programmes.length > shown.length && <Muted>Showing {shown.length} of {programmes.length}. Type above to narrow the list.</Muted>}
+            {programmes.length === 0 && <Muted>No courses of study have been set up yet.</Muted>}
+          </View>
+        )}
+
+        <Field label="Password (min 10 characters)" value={f.password} onChangeText={set('password')} secureTextEntry />
+        <ErrorText>{error}</ErrorText>
+        <Btn title="Create account" onPress={submit} loading={busy} disabled={!f.firstName || !f.lastName || !f.email || f.password.length < 10 || !programmeId} />
+        <Btn title="Back to sign in" kind="ghost" onPress={() => router.back()} />
+      </Card>
+    </Screen>
+  );
+}
+
+
+====================
+mobile\app\login.tsx
+====================
+import { Link, Redirect } from 'expo-router';
+import React, { useState } from 'react';
+import { KeyboardAvoidingView, Platform, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAuth } from '../lib/auth';
+import { APP_ROLE } from '../lib/config';
+import { Btn, Card, ErrorText, Field, Muted, Title, colors } from '../lib/ui';
+
+const LABEL = { '': 'University Portal', STUDENT: 'Student App', LECTURER: 'Lecturer App', ADMIN: 'Administrator App' } as const;
+
+export default function Login() {
+  const { user, login } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (user) return <Redirect href={'/' as any} />;
+
+  const submit = async () => {
+    setBusy(true); setError('');
+    try { await login(email, password); } catch (e: any) { setError(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, justifyContent: 'center', padding: 20 }}>
+        <View style={{ marginBottom: 20 }}>
+          <Title>{LABEL[APP_ROLE]}</Title>
+          <Muted>Sign in with your university account</Muted>
+        </View>
+        <Card>
+          <Field label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" />
+          <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" />
+          <ErrorText>{error}</ErrorText>
+          <Btn title="Sign in" onPress={submit} loading={busy} disabled={!email || !password} />
+        </Card>
+        {(!APP_ROLE || APP_ROLE === 'STUDENT') && (
+          <Link href={'/register' as any} style={{ textAlign: 'center', marginTop: 14 }}>
+            <Text style={{ color: colors.primary, fontWeight: '600' }}>New student? Create an account</Text>
+          </Link>
+        )}
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+
+====================
+mobile\lib\api.ts
+====================
+import { Platform } from 'react-native';
+import * as Native from 'expo-secure-store';
+const web = { setItemAsync: async (k: string, v: string) => { localStorage.setItem(k, v); }, getItemAsync: async (k: string) => localStorage.getItem(k), deleteItemAsync: async (k: string) => { localStorage.removeItem(k); } };
+const SecureStore = Platform.OS === 'web' ? web : Native;
+import { API_URL } from './config';
+
+const ACCESS = 'accessToken';
+const REFRESH = 'refreshToken';
+let accessToken: string | null = null;
+let refreshing: Promise<boolean> | null = null;
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+
+export async function saveTokens(access: string, refresh: string) {
+  accessToken = access;
+  await SecureStore.setItemAsync(ACCESS, access);
+  await SecureStore.setItemAsync(REFRESH, refresh);
+}
+export async function clearTokens() {
+  accessToken = null;
+  await SecureStore.deleteItemAsync(ACCESS).catch(() => {});
+  await SecureStore.deleteItemAsync(REFRESH).catch(() => {});
+}
+export async function loadTokens(): Promise<boolean> {
+  accessToken = await SecureStore.getItemAsync(ACCESS);
+  return !!(accessToken || (await SecureStore.getItemAsync(REFRESH)));
+}
+
+async function refresh(): Promise<boolean> {
+  const token = await SecureStore.getItemAsync(REFRESH);
+  if (!token) return false;
+  try {
+    const res = await fetch(`${API_URL}/auth/refresh`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshToken: token }),
+    });
+    if (!res.ok) { await clearTokens(); return false; }
+    const d = await res.json();
+    await saveTokens(d.accessToken, d.refreshToken);
+    return true;
+  } catch { return false; }
+}
+
+export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; auth?: boolean } = {}): Promise<T> {
+  const send = () => fetch(`${API_URL}${path}`, {
+    method: opts.method ?? (opts.body !== undefined ? 'POST' : 'GET'),
+    headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) },
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+  });
+  let res: Response;
+  try { res = await send(); } catch { throw new ApiError(0, `Cannot reach the server at ${API_URL}. Check Wi-Fi and that the backend is running.`); }
+  if (res.status === 401 && opts.auth !== false) {
+    if (!refreshing) refreshing = refresh().finally(() => { refreshing = null; });
+    if (await refreshing) res = await send();
+  }
+  const text = await res.text();
+  let data: any = null;
+  try { data = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }
+  if (!res.ok) {
+    const msg = Array.isArray(data?.message) ? data.message.join('\n') : data?.message ?? `Request failed (${res.status})`;
+    throw new ApiError(res.status, msg);
+  }
+  return data as T;
+}
+
+
+====================
+mobile\app\admin\setup.tsx
+====================
+import { Text, View } from 'react-native';
+import { api } from '../../lib/api';
+import { useLoad } from '../../lib/hooks';
+import { Badge, Card, ErrorText, Heading, Muted, Row, Screen, Title, colors } from '../../lib/ui';
+
+export default function Setup() {
+  const { data, error, loading, reload } = useLoad(async () => {
+    const [semesters, courses, offerings, policies, programmes] = await Promise.all([
+      api<any[]>('/admin/semesters'), api<any[]>('/admin/courses'), api<any[]>('/admin/offerings'), api<any[]>('/admin/credit-policies'), api<any[]>('/admin/programmes'),
+    ]);
+    return { semesters, courses, offerings, policies, programmes };
+  });
+  return (
+    <Screen onRefresh={reload} refreshing={loading}>
+      <Title>Academic setup</Title>
+      <Muted>Read-only view. Create and edit through the API for now (see the README).</Muted>
+      <ErrorText>{error}</ErrorText>
+      {data && (
+        <>
+          <Heading>Programmes ({data.programmes.length})</Heading>
+          {data.programmes.map((p) => (
+            <Card key={p.id}>
+              <Text style={{ fontWeight: '700', color: colors.text }}>{p.name}</Text>
+              <Muted>{p.code}  |  matric code: {p.matricCode ?? 'not set'}  |  entry level {p.entryLevel}</Muted>
+            </Card>
+          ))}
+          <Heading>Semesters</Heading>
+          {data.semesters.map((s) => (
+            <Card key={s.id}>
+              <Row label={`${s.session.name}`} value={s.name} />
+              {s.isCurrent && <View style={{ flexDirection: 'row' }}><Badge text="CURRENT" tone="ok" /></View>}
+            </Card>
+          ))}
+          <Heading>Credit policies</Heading>
+          {data.policies.length === 0 && <Muted>None configured. Students cannot register until one exists.</Muted>}
+          {data.policies.map((p) => <Card key={p.id}><Row label={p.isActive ? 'Active' : 'Inactive'} value={`${p.minCredits} to ${p.maxCredits} credits`} /></Card>)}
+          <Heading>Courses ({data.courses.length})</Heading>
+          {data.courses.map((c) => (
+            <Card key={c.id}>
+              <Text style={{ fontWeight: '700', color: colors.text }}>{c.code}  <Text style={{ fontWeight: '400' }}>{c.title}</Text></Text>
+              <Muted>{c.credits} credits{c.prerequisites.length ? `  |  needs ${c.prerequisites.map((p: any) => p.prerequisite.code).join(', ')}` : ''}</Muted>
+            </Card>
+          ))}
+          <Heading>Offerings ({data.offerings.length})</Heading>
+          {data.offerings.map((o) => (
+            <Card key={o.id}>
+              <Text style={{ fontWeight: '700', color: colors.text }}>{o.course.code}  <Text style={{ fontWeight: '400' }}>{o.semester.name}</Text></Text>
+              <Muted>{o.targets.length ? o.targets.map((t: any) => `${t.programme.code} L${t.level} ${t.category}`).join(', ') : 'No targets (carryover only)'}</Muted>
+            </Card>
+          ))}
+        </>
+      )}
+    </Screen>
+  );
+}
+
+
+====================
+mobile\app\admin\students.tsx
+====================
+import React, { useCallback, useEffect, useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
+import { api } from '../../lib/api';
+import { Badge, Btn, Card, ErrorText, Field, Muted, Screen, Title, colors } from '../../lib/ui';
+
+export default function Students() {
+  const [q, setQ] = useState('');
+  const [rows, setRows] = useState<any[]>([]);
+  const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [sel, setSel] = useState<any | null>(null);
+  const [reason, setReason] = useState('');
+
+  const search = useCallback(async () => {
+    setLoading(true); setErr('');
+    try { setRows(await api<any[]>(`/admin/students?search=${encodeURIComponent(q)}`)); }
+    catch (e: any) { setErr(e.message); } finally { setLoading(false); }
+  }, [q]);
+  useEffect(() => { search(); }, []); // eslint-disable-line
+
+  const toggle = async () => {
+    const next = sel.user.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
+    try {
+      await api(`/admin/users/${sel.userId}/status`, { method: 'PATCH', body: { status: next, reason } });
+      setSel(null); setReason(''); search();
+    } catch (e: any) { setErr(e.message); }
+  };
+
+  return (
+    <Screen onRefresh={search} refreshing={loading}>
+      <Title>Students</Title>
+      <Field label="Search name, university ID or matric number" value={q} onChangeText={setQ} onSubmitEditing={search} returnKeyType="search" />
+      <Btn title="Search" onPress={search} loading={loading} />
+      <ErrorText>{err}</ErrorText>
+      {rows.map((s) => (
+        <Pressable key={s.id} onPress={() => { setSel(s); setReason(''); }}>
+          <Card style={{ borderColor: sel?.id === s.id ? colors.primary : colors.border }}>
+            <Text style={{ fontWeight: '700', color: colors.text }}>{s.lastName} {s.firstName}</Text>
+            <Muted>{s.universityId}{s.matricNumber ? `  |  ${s.matricNumber}` : ''}</Muted>
+            <Muted>{s.user.email}</Muted>
+            <View style={{ flexDirection: 'row', marginTop: 6 }}>
+              <Badge text={s.user.status} tone={s.user.status === 'ACTIVE' ? 'ok' : 'danger'} />
+            </View>
+            {sel?.id === s.id && (
+              <View style={{ marginTop: 10 }}>
+                <Field label={s.user.status === 'ACTIVE' ? 'Reason for suspending' : 'Reason for reactivating'} value={reason} onChangeText={setReason} />
+                <Btn title={s.user.status === 'ACTIVE' ? 'Suspend account' : 'Reactivate account'} kind={s.user.status === 'ACTIVE' ? 'danger' : 'primary'} onPress={toggle} disabled={!reason.trim()} />
+              </View>
+            )}
+          </Card>
+        </Pressable>
+      ))}
+      {!loading && rows.length === 0 && <Muted>No students found.</Muted>}
+    </Screen>
+  );
+}

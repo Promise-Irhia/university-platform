@@ -1,0 +1,189 @@
+﻿**********************
+Windows PowerShell transcript start
+Start time: 20261128121907
+Username: PC\HomePC
+RunAs User: PC\HomePC
+Configuration Name: 
+Machine: PC (Microsoft Windows NT 10.0.26200.0)
+Host Application: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+Process ID: 15024
+PSVersion: 5.1.26100.9711
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.9711
+BuildVersion: 10.0.26100.9711
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+
+==================================
+ UNIVERSITY PLATFORM DIAGNOSTICS
+==================================
+
+[1] DATABASE ENVIRONMENT VARIABLES
+DATABASE_URL="postgresql://[REDACTED]@ep-silent-unit-bec4zhiv-pooler.c-9.us-east-2.aws.neon.tech/neondb?sslmode=require"
+DIRECT_URL="postgresql://[REDACTED]@ep-silent-unit-bec4zhiv.c-9.us-east-2.aws.neon.tech/neondb?sslmode=require"
+
+[2] PRISMA SCHEMA
+
+prisma\schema.prisma:2:  provider = "prisma-client-js"
+prisma\schema.prisma:5:datasource db {
+prisma\schema.prisma:6:  provider  = "postgresql"
+prisma\schema.prisma:7:  url       = env("DATABASE_URL")
+prisma\schema.prisma:8:  directUrl = env("DIRECT_URL")
+prisma\schema.prisma:1025:  url           String?
+
+[3] PRISMA CONFIG FILES
+
+[4] NEON DNS RESOLUTION
+
+ep-silent-unit-bec4zhiv.c-9.us-east-2.aws.neon.tech
+
+Name      : ep-silent-unit-bec4zhiv.c-9.us-east-2.aws.neon.tech
+Type      : CNAME
+IPAddress :
+
+
+Name      : c-9.us-east-2.aws.neon.tech
+Type      : AAAA
+IPAddress : 2600:1f16:136b:ad12:265b:5bb2:e5e1:805c
+
+
+Name      : c-9.us-east-2.aws.neon.tech
+Type      : AAAA
+IPAddress : 2600:1f16:136b:ad22:7d2a:3be:60c8:d154
+
+
+Name      : c-9.us-east-2.aws.neon.tech
+Type      : AAAA
+IPAddress : 2600:1f16:136b:ad08:8303:2b8d:416a:fc28
+
+
+Name      : c-9.us-east-2.aws.neon.tech
+Type      : A
+IPAddress : 3.147.219.177
+
+
+Name      : c-9.us-east-2.aws.neon.tech
+Type      : A
+IPAddress : 77.113.120.60
+
+
+Name      : c-9.us-east-2.aws.neon.tech
+Type      : A
+IPAddress : 77.113.7.222
+
+
+ep-silent-unit-bec4zhiv-pooler.c-9.us-east-2.aws.neon.tech
+
+Name      : ep-silent-unit-bec4zhiv-pooler.c-9.us-east-2.aws.neon.tech
+Type      : CNAME
+IPAddress :
+
+
+Name      : c-9.us-east-2.aws.neon.tech
+Type      : AAAA
+IPAddress : 2600:1f16:136b:ad08:8303:2b8d:416a:fc28
+
+
+Name      : c-9.us-east-2.aws.neon.tech
+Type      : AAAA
+IPAddress : 2600:1f16:136b:ad12:265b:5bb2:e5e1:805c
+
+
+Name      : c-9.us-east-2.aws.neon.tech
+Type      : AAAA
+IPAddress : 2600:1f16:136b:ad22:7d2a:3be:60c8:d154
+
+
+Name      : c-9.us-east-2.aws.neon.tech
+Type      : A
+IPAddress : 77.113.7.222
+
+
+Name      : c-9.us-east-2.aws.neon.tech
+Type      : A
+IPAddress : 3.147.219.177
+
+
+Name      : c-9.us-east-2.aws.neon.tech
+Type      : A
+IPAddress : 77.113.120.60
+
+
+[5] DATABASE PORT CONNECTIVITY
+
+Testing ep-silent-unit-bec4zhiv.c-9.us-east-2.aws.neon.tech
+
+ComputerName     : ep-silent-unit-bec4zhiv.c-9.us-east-2.aws.neon.tech
+RemoteAddress    : 77.113.120.60
+RemotePort       : 5432
+InterfaceAlias   : Wi-Fi
+TcpTestSucceeded : True
+
+
+Testing ep-silent-unit-bec4zhiv-pooler.c-9.us-east-2.aws.neon.tech
+
+ComputerName     : ep-silent-unit-bec4zhiv-pooler.c-9.us-east-2.aws.neon.tech
+RemoteAddress    : 77.113.7.222
+RemotePort       : 5432
+InterfaceAlias   : Wi-Fi
+TcpTestSucceeded : True
+
+
+[6] PRISMA VERSION
+warn The configuration property `package.json#prisma` is deprecated and will be removed in Prisma 7. Please migrate to a
+ Prisma config file (e.g., `prisma.config.ts`).
+For more information, see: https://pris.ly/prisma-config
+
+Environment variables loaded from .env
+Prisma schema loaded from prisma\schema.prisma
+prisma                  : 6.19.3
+@prisma/client          : 6.19.3
+Computed binaryTarget   : windows
+Operating System        : win32
+Architecture            : x64
+Node.js                 : v22.20.0
+TypeScript              : 5.9.3
+Query Engine (Node-API) : libquery-engine c2990dca591cba766e3b7ef5d9e8a84796e47ab7 (at ..\node_modules\@prisma\engines\q
+uery_engine-windows.dll.node)
+PSL                     : @prisma/prisma-schema-wasm 7.1.1-3.c2990dca591cba766e3b7ef5d9e8a84796e47ab7
+Schema Engine           : schema-engine-cli c2990dca591cba766e3b7ef5d9e8a84796e47ab7 (at ..\node_modules\@prisma\engines
+\schema-engine-windows.exe)
+Default Engines Hash    : c2990dca591cba766e3b7ef5d9e8a84796e47ab7
+Studio                  : 0.511.0
+
+[7] PRISMA MIGRATION STATUS
+warn The configuration property `package.json#prisma` is deprecated and will be removed in Prisma 7. Please migrate to a
+ Prisma config file (e.g., `prisma.config.ts`).
+For more information, see: https://pris.ly/prisma-config
+
+Environment variables loaded from .env
+Prisma schema loaded from prisma\schema.prisma
+Datasource "db": PostgreSQL database "neondb", schema "public" at "ep-silent-unit-bec4zhiv.c-9.us-east-2.aws.neon.tech"
+Error: P1001: Can't reach database server at `ep-silent-unit-bec4zhiv.c-9.us-east-2.aws.neon.tech:5432`
+
+Please make sure your database server is running at `ep-silent-unit-bec4zhiv.c-9.us-east-2.aws.neon.tech:5432`.
+
+[8] BACKEND PACKAGE CONFIGURATION
+
+
+
+
+name    : backend
+scripts : @{build=nest build; start=nest start; start:dev=nest start --watch; start:prod=node dist/main;
+          gen:secret=node -e "console.log(require('crypto').randomBytes(48).toString('base64'))";
+          prisma:generate=prisma generate; setup=prisma generate && prisma migrate dev --name init && prisma db seed;
+          seed=prisma db seed; test=jest; test:db=jest --testRegex db-spec --runInBand}
+
+
+
+
+==================================
+ DIAGNOSTICS COMPLETE
+==================================
+**********************
+Windows PowerShell transcript end
+End time: 20261128121925
+**********************

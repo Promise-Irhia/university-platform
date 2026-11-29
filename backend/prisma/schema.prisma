@@ -1,0 +1,1354 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ───────────── Enums ─────────────
+enum UserRole {
+  STUDENT
+  LECTURER
+  ADMIN
+}
+enum UserStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+enum PersonStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  GRADUATED
+  WITHDRAWN
+}
+enum IdKind {
+  STUDENT
+  LECTURER
+}
+enum YearFormat {
+  YY
+  YYYY
+  NONE
+}
+enum YearSource {
+  CALENDAR_YEAR
+  ACADEMIC_SESSION_START
+}
+enum SourceType {
+  POSTGRESQL
+  MYSQL
+  MSSQL
+  ORACLE
+  API
+  FILE_IMPORT
+}
+enum SyncStatus {
+  RUNNING
+  SUCCEEDED
+  PARTIAL
+  FAILED
+}
+enum FieldOwner {
+  INSTITUTION
+  PLATFORM
+}
+
+// ───────────── Institution & ID config ─────────────
+model Institution {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  code      String   @unique
+  settings  Json     @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  faculties    Faculty[]
+  departments  Department[]
+  programmes   Programme[]
+  users        User[]
+  students     Student[]
+  lecturers    Lecturer[]
+  roles        Role[]
+  idConfigs    IdGenerationConfig[]
+  idSequences  IdSequence[]
+  idHistory    IdGenerationHistory[]
+  integrations IntegrationConfig[]
+  auditLogs    AuditLog[]
+  academicSessions AcademicSession[]
+  semesters Semester[]
+  courses Course[]
+  offerings CourseOffering[]
+  registrations CourseRegistration[]
+  courseHistories StudentCourseHistory[]
+  creditPolicies CreditLoadPolicy[]
+  creditOverrides CreditLoadOverride[]
+  lecturerAssignments LecturerCourseAssignment[]
+  attendanceSessions AttendanceSession[]
+  attendanceRecords AttendanceRecord[]
+  attendanceEvents AttendanceEvent[]
+  storedFiles StoredFile[]
+  workAssignments Assignment[]
+  submissions Submission[]
+  approvalRequests ApprovalRequest[]
+  venues Venue[]
+  timetableSlots TimetableSlot[]
+  timetableExceptions TimetableException[]
+  materials Material[]
+  announcements Announcement[]
+  notifications Notification[]
+  timetablePlans TimetablePlan[]
+  gradingScales GradingScale[]
+  resultSheets ResultSheet[]
+  attendanceAppeals AttendanceAppeal[]
+}
+
+// Versioned: a config change creates a new row; old rows are kept.
+model IdGenerationConfig {
+  id            String     @id @default(uuid()) @db.Uuid
+  institutionId String     @db.Uuid
+  kind          IdKind
+  prefix        String
+  separator     String     @default("-")
+  yearFormat    YearFormat
+  yearSource    YearSource @default(CALENDAR_YEAR)
+  sequenceLength Int
+  isActive      Boolean    @default(true)
+  createdById   String?    @db.Uuid
+  createdAt     DateTime   @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  @@index([institutionId, kind, isActive])
+}
+
+// One counter per institution + kind + year bucket ("" when year is not used).
+model IdSequence {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  kind          IdKind
+  yearKey       String   @default("")
+  lastValue     BigInt   @default(0)
+  updatedAt     DateTime @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  @@unique([institutionId, kind, yearKey])
+}
+
+// Append-only record of every ID ever issued. IDs are never reused.
+model IdGenerationHistory {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  kind          IdKind
+  generatedId   String
+  configId      String   @db.Uuid
+  generatedAt   DateTime @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  @@unique([institutionId, kind, generatedId])
+}
+
+// ───────────── Users, sessions, RBAC ─────────────
+model User {
+  id             String     @id @default(uuid()) @db.Uuid
+  institutionId  String     @db.Uuid
+  email          String
+  passwordHash   String
+  role           UserRole
+  status         UserStatus @default(PENDING)
+  mfaEnabled     Boolean    @default(false)
+  mfaSecretEnc   String?
+  mfaLastStep    Int?
+  mfaEnrolledAt  DateTime?
+  mustChangePassword Boolean @default(false)
+  passwordChangedAt  DateTime?
+  failedLogins   Int        @default(0)
+  lockedUntil    DateTime?
+  lastLoginAt    DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  student     Student?
+  lecturer    Lecturer?
+  sessions    Session[]
+  resetTokens PasswordResetToken[]
+  roleAssignments UserRoleAssignment[]
+  mfaRecoveryCodes MfaRecoveryCode[]
+
+  notifications Notification[]
+  @@unique([institutionId, email])
+}
+
+model Session {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  refreshTokenHash String
+  deviceLabel      String?
+  ipAddress        String?
+  userAgent        String?
+  createdAt        DateTime  @default(now())
+  expiresAt        DateTime
+  revokedAt        DateTime?
+
+  user User @relation(fields: [userId], references: [id])
+  @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+  @@index([userId])
+}
+
+model Role {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  name          String
+  description   String?
+  isSystem      Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  permissions RolePermission[]
+  assignments UserRoleAssignment[]
+  @@unique([institutionId, name])
+}
+
+model Permission {
+  id          String  @id @default(uuid()) @db.Uuid
+  key         String  @unique // e.g. "student.read", "idconfig.update"
+  description String?
+
+  roles RolePermission[]
+}
+
+model RolePermission {
+  roleId       String @db.Uuid
+  permissionId String @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id])
+  permission Permission @relation(fields: [permissionId], references: [id])
+  @@id([roleId, permissionId])
+}
+
+model UserRoleAssignment {
+  userId     String   @db.Uuid
+  roleId     String   @db.Uuid
+  assignedAt DateTime @default(now())
+  assignedBy String?  @db.Uuid
+
+  user User @relation(fields: [userId], references: [id])
+  role Role @relation(fields: [roleId], references: [id])
+  @@id([userId, roleId])
+}
+
+// ───────────── Academic structure (Phase 1 subset) ─────────────
+model Faculty {
+  id             String   @id @default(uuid()) @db.Uuid
+  institutionId  String   @db.Uuid
+  name           String
+  code           String
+  isActive       Boolean  @default(true)
+  sourceSystem   String?
+  sourceRecordId String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  departments Department[]
+  @@unique([institutionId, code])
+  @@unique([institutionId, sourceSystem, sourceRecordId])
+}
+
+model Department {
+  id             String   @id @default(uuid()) @db.Uuid
+  institutionId  String   @db.Uuid
+  facultyId      String   @db.Uuid
+  name           String
+  code           String
+  isActive       Boolean  @default(true)
+  sourceSystem   String?
+  sourceRecordId String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  faculty     Faculty     @relation(fields: [facultyId], references: [id])
+  programmes  Programme[]
+  lecturers   Lecturer[]
+  courses Course[]
+  creditPolicies CreditLoadPolicy[]
+  @@unique([institutionId, code])
+  @@unique([institutionId, sourceSystem, sourceRecordId])
+}
+
+model Programme {
+  id             String   @id @default(uuid()) @db.Uuid
+  institutionId  String   @db.Uuid
+  departmentId   String   @db.Uuid
+  name           String
+  code           String
+  durationYears  Int?
+  entryLevel     Int      @default(100)
+  matricCode     String?
+  isActive       Boolean  @default(true)
+  sourceSystem   String?
+  sourceRecordId String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  department  Department  @relation(fields: [departmentId], references: [id])
+  students    Student[]
+  offeringTargets OfferingTarget[]
+  creditPolicies CreditLoadPolicy[]
+  @@unique([institutionId, code])
+  @@unique([institutionId, matricCode])
+  @@unique([institutionId, sourceSystem, sourceRecordId])
+}
+
+// ───────────── Students & lecturers ─────────────
+model Student {
+  id             String       @id @default(uuid()) @db.Uuid
+  institutionId  String       @db.Uuid
+  userId         String       @unique @db.Uuid
+  universityId   String       // platform-generated public ID
+  matricNumber   String?      // official, supplied by institution
+  firstName      String
+  lastName       String
+  otherNames     String?
+  programmeId    String?      @db.Uuid
+  currentLevel   Int?
+  status         PersonStatus @default(ACTIVE)
+  sourceSystem   String?
+  sourceRecordId String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  user        User        @relation(fields: [userId], references: [id])
+  programme   Programme?  @relation(fields: [programmeId], references: [id])
+
+  registrations CourseRegistration[]
+  courseHistory StudentCourseHistory[]
+  creditOverrides CreditLoadOverride[]
+  attendanceRecords AttendanceRecord[]
+  attendanceEvents AttendanceEvent[]
+  submissions Submission[]
+  resultEntries ResultEntry[]
+  attendanceAppeals AttendanceAppeal[]
+  @@unique([institutionId, universityId])
+  @@unique([institutionId, matricNumber])
+  @@unique([institutionId, sourceSystem, sourceRecordId])
+  @@index([programmeId])
+}
+
+model Lecturer {
+  id             String       @id @default(uuid()) @db.Uuid
+  institutionId  String       @db.Uuid
+  userId         String       @unique @db.Uuid
+  universityId   String
+  staffNumber    String?
+  firstName      String
+  lastName       String
+  departmentId   String?      @db.Uuid
+  status         PersonStatus @default(ACTIVE)
+  sourceSystem   String?
+  sourceRecordId String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  user        User        @relation(fields: [userId], references: [id])
+  department  Department? @relation(fields: [departmentId], references: [id])
+
+  assignments LecturerCourseAssignment[]
+  attendanceSessions AttendanceSession[]
+  workAssignments Assignment[]
+  materials Material[]
+  timetableStaff TimetableEntryStaff[]
+  timetableCorrections TimetableCorrection[]
+  @@unique([institutionId, universityId])
+  @@unique([institutionId, staffNumber])
+  @@unique([institutionId, sourceSystem, sourceRecordId])
+}
+
+// ───────────── Audit (hash-chained, append-only) ─────────────
+model AuditLog {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  seq           BigInt   @default(autoincrement())
+  actorUserId   String?  @db.Uuid
+  action        String
+  entityType    String?
+  entityId      String?
+  before        Json?
+  after         Json?
+  reason        String?
+  ipAddress     String?
+  prevHash      String?
+  hash          String
+  createdAt     DateTime @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  actorName   String?
+  actorRole   String?
+  approvedById String? @db.Uuid
+  outcome     String  @default("SUCCESS")
+  @@unique([seq])
+  @@index([institutionId, entityType, entityId])
+  @@index([actorUserId])
+}
+
+// ───────────── Integration & synchronization ─────────────
+model IntegrationConfig {
+  id                String     @id @default(uuid()) @db.Uuid
+  institutionId     String     @db.Uuid
+  name              String
+  sourceType        SourceType
+  connectionEnc     String     // encrypted connection details
+  mapping           Json       @default("{}")  // source→canonical field mapping
+  fieldOwnership    Json       @default("{}")  // field → FieldOwner
+  readOnly          Boolean    @default(true)
+  syncSchedule      String?    // cron expression
+  isActive          Boolean    @default(false)
+  lastSuccessfulSyncAt DateTime?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  runs        SyncRun[]
+  checkpoints SyncCheckpoint[]
+  @@unique([institutionId, name])
+}
+
+model SyncRun {
+  id            String     @id @default(uuid()) @db.Uuid
+  integrationId String     @db.Uuid
+  status        SyncStatus @default(RUNNING)
+  trigger       String     // "manual" | "scheduled"
+  startedAt     DateTime   @default(now())
+  finishedAt    DateTime?
+  recordsSeen   Int        @default(0)
+  recordsCreated Int       @default(0)
+  recordsUpdated Int       @default(0)
+  recordsFailed Int        @default(0)
+
+  integration IntegrationConfig @relation(fields: [integrationId], references: [id])
+  failures    SyncFailure[]
+  @@index([integrationId, startedAt])
+}
+
+model SyncCheckpoint {
+  id            String   @id @default(uuid()) @db.Uuid
+  integrationId String   @db.Uuid
+  entity        String   // "student" | "lecturer" | "department" ...
+  cursor        String
+  updatedAt     DateTime @updatedAt
+
+  integration IntegrationConfig @relation(fields: [integrationId], references: [id])
+  @@unique([integrationId, entity])
+}
+
+model SyncFailure {
+  id             String   @id @default(uuid()) @db.Uuid
+  syncRunId      String   @db.Uuid
+  entity         String
+  sourceRecordId String?
+  error          String
+  payload        Json?
+  resolvedAt     DateTime?
+  createdAt      DateTime @default(now())
+
+  syncRun SyncRun @relation(fields: [syncRunId], references: [id])
+  @@index([syncRunId])
+}
+
+// ───────────── Phase 3: academic registration ─────────────
+enum CourseCategory {
+  COMPULSORY
+  ELECTIVE
+  OPTIONAL
+}
+enum RegistrationStatus {
+  REGISTERED
+  DROPPED
+}
+enum CourseOutcome {
+  PASSED
+  FAILED
+  INCOMPLETE
+  EXEMPTED
+  TRANSFERRED
+}
+
+model AcademicSession {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  name          String
+  startDate     DateTime
+  endDate       DateTime
+  createdAt     DateTime @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  semesters   Semester[]
+  @@unique([institutionId, name])
+}
+
+model Semester {
+  id                   String    @id @default(uuid()) @db.Uuid
+  institutionId        String    @db.Uuid
+  sessionId            String    @db.Uuid
+  name                 String
+  number               Int
+  startDate            DateTime
+  endDate              DateTime
+  isCurrent            Boolean   @default(false)
+  registrationOpensAt  DateTime?
+  registrationClosesAt DateTime?
+  createdAt            DateTime  @default(now())
+
+  institution     Institution        @relation(fields: [institutionId], references: [id])
+  session         AcademicSession    @relation(fields: [sessionId], references: [id])
+  offerings       CourseOffering[]
+  registrations   CourseRegistration[]
+  creditPolicies  CreditLoadPolicy[]
+  creditOverrides CreditLoadOverride[]
+  attendanceSessions AttendanceSession[]
+  timetablePlans TimetablePlan[]
+  @@unique([sessionId, number])
+}
+
+// Permanent catalogue entry.
+model Course {
+  id             String   @id @default(uuid()) @db.Uuid
+  institutionId  String   @db.Uuid
+  departmentId   String?  @db.Uuid
+  code           String
+  title          String
+  credits        Int
+  isActive       Boolean  @default(true)
+  sourceSystem   String?
+  sourceRecordId String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  institution   Institution          @relation(fields: [institutionId], references: [id])
+  department    Department?          @relation(fields: [departmentId], references: [id])
+  prerequisites CoursePrerequisite[] @relation("CourseToPrereq")
+  requiredBy    CoursePrerequisite[] @relation("PrereqToCourse")
+  offerings     CourseOffering[]
+  registrations CourseRegistration[]
+  histories     StudentCourseHistory[]
+  @@unique([institutionId, code])
+  @@unique([institutionId, sourceSystem, sourceRecordId])
+}
+
+model CoursePrerequisite {
+  courseId       String @db.Uuid
+  prerequisiteId String @db.Uuid
+
+  course       Course @relation("CourseToPrereq", fields: [courseId], references: [id])
+  prerequisite Course @relation("PrereqToCourse", fields: [prerequisiteId], references: [id])
+  @@id([courseId, prerequisiteId])
+}
+
+// A course being taught in one semester.
+model CourseOffering {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  courseId      String   @db.Uuid
+  semesterId    String   @db.Uuid
+  isOpen        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  institution   Institution              @relation(fields: [institutionId], references: [id])
+  course        Course                   @relation(fields: [courseId], references: [id])
+  semester      Semester                 @relation(fields: [semesterId], references: [id])
+  targets       OfferingTarget[]
+  registrations CourseRegistration[]
+  assignments   LecturerCourseAssignment[]
+  attendanceSessions AttendanceSession[]
+  workAssignments Assignment[]
+  timetableSlots TimetableSlot[]
+  materials Material[]
+  timetableEntries TimetableEntry[]
+  resultSheet ResultSheet?
+  @@unique([courseId, semesterId])
+}
+
+// Which programme + level an offering is meant for, and in what category.
+model OfferingTarget {
+  id          String         @id @default(uuid()) @db.Uuid
+  offeringId  String         @db.Uuid
+  programmeId String         @db.Uuid
+  level       Int
+  category    CourseCategory
+
+  offering  CourseOffering @relation(fields: [offeringId], references: [id])
+  programme Programme      @relation(fields: [programmeId], references: [id])
+  @@unique([offeringId, programmeId, level])
+  @@index([programmeId, level])
+}
+
+model CourseRegistration {
+  id            String             @id @default(uuid()) @db.Uuid
+  institutionId String             @db.Uuid
+  studentId     String             @db.Uuid
+  offeringId    String             @db.Uuid
+  semesterId    String             @db.Uuid
+  courseId      String             @db.Uuid
+  credits       Int
+  category      CourseCategory
+  isCarryover   Boolean            @default(false)
+  status        RegistrationStatus @default(REGISTERED)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  droppedAt     DateTime?
+
+  institution Institution    @relation(fields: [institutionId], references: [id])
+  student     Student        @relation(fields: [studentId], references: [id])
+  offering    CourseOffering @relation(fields: [offeringId], references: [id])
+  semester    Semester       @relation(fields: [semesterId], references: [id])
+  course      Course         @relation(fields: [courseId], references: [id])
+  @@unique([studentId, offeringId])
+  @@index([semesterId, studentId])
+  @@index([offeringId])
+}
+
+model StudentCourseHistory {
+  id            String        @id @default(uuid()) @db.Uuid
+  institutionId String        @db.Uuid
+  studentId     String        @db.Uuid
+  courseId      String        @db.Uuid
+  sessionLabel  String
+  outcome       CourseOutcome
+  grade         String?
+  score         Float?
+  attemptNo     Int           @default(1)
+  recordedById  String?       @db.Uuid
+  createdAt     DateTime      @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  student     Student     @relation(fields: [studentId], references: [id])
+  course      Course      @relation(fields: [courseId], references: [id])
+  @@index([studentId, courseId])
+}
+
+// Null scope fields mean "applies to all". The most specific matching policy wins.
+model CreditLoadPolicy {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  semesterId    String?  @db.Uuid
+  programmeId   String?  @db.Uuid
+  departmentId  String?  @db.Uuid
+  level         Int?
+  minCredits    Int
+  maxCredits    Int
+  isActive      Boolean  @default(true)
+  createdById   String?  @db.Uuid
+  createdAt     DateTime @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  semester    Semester?   @relation(fields: [semesterId], references: [id])
+  programme   Programme?  @relation(fields: [programmeId], references: [id])
+  department  Department? @relation(fields: [departmentId], references: [id])
+}
+
+model CreditLoadOverride {
+  id            String    @id @default(uuid()) @db.Uuid
+  institutionId String    @db.Uuid
+  studentId     String    @db.Uuid
+  semesterId    String    @db.Uuid
+  maxCredits    Int
+  reason        String
+  expiresAt     DateTime?
+  isActive      Boolean   @default(true)
+  createdById   String    @db.Uuid
+  createdAt     DateTime  @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  student     Student     @relation(fields: [studentId], references: [id])
+  semester    Semester    @relation(fields: [semesterId], references: [id])
+  @@index([studentId, semesterId])
+}
+
+model LecturerCourseAssignment {
+  id            String    @id @default(uuid()) @db.Uuid
+  institutionId String    @db.Uuid
+  lecturerId    String    @db.Uuid
+  offeringId    String    @db.Uuid
+  isActive      Boolean   @default(true)
+  assignedById  String?   @db.Uuid
+  assignedAt    DateTime  @default(now())
+  endedAt       DateTime?
+
+  institution Institution    @relation(fields: [institutionId], references: [id])
+  lecturer    Lecturer       @relation(fields: [lecturerId], references: [id])
+  offering    CourseOffering @relation(fields: [offeringId], references: [id])
+  @@unique([lecturerId, offeringId])
+}
+
+// ───────────── Phase 4a: attendance engine ─────────────
+enum AttendanceSessionStatus {
+  OPEN
+  CLOSED
+}
+enum AttendanceStatus {
+  PRESENT
+  LATE
+  ABSENT
+  PENDING_VERIFICATION
+  TEMPORARILY_INVALID
+  EXCUSED
+  REJECTED
+  LEFT_EARLY
+  UNDER_REVIEW
+}
+
+// One session = one class meeting. Identity/course details are snapshots so history never changes.
+model AttendanceSession {
+  id                   String                  @id @default(uuid()) @db.Uuid
+  institutionId        String                  @db.Uuid
+  lecturerId           String                  @db.Uuid
+  offeringId           String                  @db.Uuid
+  semesterId           String                  @db.Uuid
+  lecturerName         String
+  lecturerUniversityId String
+  courseCode           String
+  courseTitle          String
+  departmentName       String?
+  classGroup           String?
+  gpsLatitude          Float
+  gpsLongitude         Float
+  gpsAccuracyM         Float
+  gpsCapturedAt        DateTime
+  geofenceRadiusM      Int
+  startsAt             DateTime
+  graceMinutes         Int
+  registrationClosesAt DateTime
+  monitoringEndsAt     DateTime
+  status               AttendanceSessionStatus @default(OPEN)
+  qrSecret             String
+  configSnapshot       Json
+  createdAt            DateTime                @default(now())
+  closedAt             DateTime?
+  closedById           String?                 @db.Uuid
+
+  institution Institution       @relation(fields: [institutionId], references: [id])
+  lecturer    Lecturer          @relation(fields: [lecturerId], references: [id])
+  offering    CourseOffering    @relation(fields: [offeringId], references: [id])
+  semester    Semester          @relation(fields: [semesterId], references: [id])
+  records     AttendanceRecord[]
+  events      AttendanceEvent[]
+  appeals AttendanceAppeal[]
+  @@index([offeringId, status])
+  @@index([lecturerId, startsAt])
+}
+
+model AttendanceRecord {
+  id               String           @id @default(uuid()) @db.Uuid
+  institutionId    String           @db.Uuid
+  sessionId        String           @db.Uuid
+  studentId        String           @db.Uuid
+  status           AttendanceStatus
+  scannedAt        DateTime?
+  decidedAt        DateTime         @default(now())
+  studentLatitude  Float?
+  studentLongitude Float?
+  studentAccuracyM Float?
+  distanceM        Float?
+  withinGeofence   Boolean?
+  verification     Json             @default("{}")
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  institution Institution      @relation(fields: [institutionId], references: [id])
+  session     AttendanceSession @relation(fields: [sessionId], references: [id])
+  student     Student          @relation(fields: [studentId], references: [id])
+  appeal AttendanceAppeal?
+  @@unique([sessionId, studentId])
+  @@index([studentId])
+}
+
+// Append-only history of everything that happened in a session.
+model AttendanceEvent {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  sessionId     String   @db.Uuid
+  studentId     String?  @db.Uuid
+  type          String
+  detail        Json     @default("{}")
+  actorUserId   String?  @db.Uuid
+  createdAt     DateTime @default(now())
+
+  institution Institution       @relation(fields: [institutionId], references: [id])
+  session     AttendanceSession @relation(fields: [sessionId], references: [id])
+  student     Student?          @relation(fields: [studentId], references: [id])
+  @@index([sessionId, createdAt])
+}
+
+// ───────────── Phase 5: assignments ─────────────
+enum AssignmentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+// Metadata only. The bytes live in file storage, never in the database.
+model StoredFile {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  key           String   @unique
+  originalName  String
+  mimeType      String
+  sizeBytes     Int
+  sha256        String
+  uploadedById  String   @db.Uuid
+  createdAt     DateTime @default(now())
+
+  institution Institution            @relation(fields: [institutionId], references: [id])
+  attachments AssignmentAttachment[]
+  versions    SubmissionVersion[]
+  materials Material[]
+  timetableDocuments TimetableDocument[]
+}
+
+model Assignment {
+  id                String           @id @default(uuid()) @db.Uuid
+  institutionId     String           @db.Uuid
+  offeringId        String           @db.Uuid
+  lecturerId        String           @db.Uuid
+  title             String
+  instructions      String
+  maxMarks          Float
+  deadline          DateTime
+  allowLate         Boolean          @default(false)
+  lateUntil         DateTime?
+  allowResubmission Boolean          @default(false)
+  status            AssignmentStatus @default(DRAFT)
+  publishedAt       DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  institution Institution            @relation(fields: [institutionId], references: [id])
+  offering    CourseOffering         @relation(fields: [offeringId], references: [id])
+  lecturer    Lecturer               @relation(fields: [lecturerId], references: [id])
+  attachments AssignmentAttachment[]
+  submissions Submission[]
+  @@index([offeringId, status])
+}
+
+model AssignmentAttachment {
+  id           String   @id @default(uuid()) @db.Uuid
+  assignmentId String   @db.Uuid
+  fileId       String   @db.Uuid
+  createdAt    DateTime @default(now())
+
+  assignment Assignment @relation(fields: [assignmentId], references: [id])
+  file       StoredFile @relation(fields: [fileId], references: [id])
+  @@index([assignmentId])
+}
+
+// One row per student per assignment; every upload is kept as a version.
+model Submission {
+  id            String    @id @default(uuid()) @db.Uuid
+  institutionId String    @db.Uuid
+  assignmentId  String    @db.Uuid
+  studentId     String    @db.Uuid
+  latestVersion Int       @default(1)
+  marks         Float?
+  feedback      String?
+  gradedAt      DateTime?
+  gradedById    String?   @db.Uuid
+  released      Boolean   @default(false)
+  releasedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  institution Institution         @relation(fields: [institutionId], references: [id])
+  assignment  Assignment          @relation(fields: [assignmentId], references: [id])
+  student     Student             @relation(fields: [studentId], references: [id])
+  versions    SubmissionVersion[]
+  @@unique([assignmentId, studentId])
+  @@index([studentId])
+}
+
+model SubmissionVersion {
+  id           String   @id @default(uuid()) @db.Uuid
+  submissionId String   @db.Uuid
+  versionNo    Int
+  fileId       String   @db.Uuid
+  note         String?
+  submittedAt  DateTime @default(now())
+  isLate       Boolean  @default(false)
+
+  submission Submission @relation(fields: [submissionId], references: [id])
+  file       StoredFile @relation(fields: [fileId], references: [id])
+  @@unique([submissionId, versionNo])
+}
+
+// ───────────── Governance: approval of restricted actions ─────────────
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  FAILED
+  CANCELLED
+}
+
+model ApprovalRequest {
+  id            String         @id @default(uuid()) @db.Uuid
+  institutionId String         @db.Uuid
+  requestedById String         @db.Uuid
+  action        String
+  targetType    String
+  targetId      String?
+  summary       String
+  payload       Json
+  reason        String
+  status        ApprovalStatus @default(PENDING)
+  decidedById   String?        @db.Uuid
+  decidedAt     DateTime?
+  decisionNote  String?
+  resultNote    String?
+  createdAt     DateTime       @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  @@index([institutionId, status])
+  @@index([requestedById])
+}
+
+// ───────────── Two-step sign-in ─────────────
+// Only a hash of each recovery code is kept. A code can be used once.
+model MfaRecoveryCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+  @@index([userId])
+  @@index([codeHash])
+}
+
+// ───────────── Phase 5: timetable, materials, announcements, notifications ─────────────
+enum TimetableChange {
+  CANCELLED
+  MOVED
+}
+enum MaterialKind {
+  FILE
+  LINK
+}
+enum AnnouncementAudience {
+  UNIVERSITY
+  DEPARTMENT
+  PROGRAMME
+  COURSE
+}
+
+model Venue {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  name          String
+  capacity      Int?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  institution Institution          @relation(fields: [institutionId], references: [id])
+  slots       TimetableSlot[]
+  exceptions  TimetableException[]
+  entries TimetableEntry[]
+  @@unique([institutionId, name])
+}
+
+// A class that repeats every week. dayOfWeek: 1 = Monday ... 7 = Sunday. Times are minutes after midnight, institution local time.
+model TimetableSlot {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  offeringId    String   @db.Uuid
+  dayOfWeek     Int
+  startMinute   Int
+  endMinute     Int
+  venueId       String?  @db.Uuid
+  classGroup    String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  institution Institution          @relation(fields: [institutionId], references: [id])
+  offering    CourseOffering       @relation(fields: [offeringId], references: [id])
+  venue       Venue?               @relation(fields: [venueId], references: [id])
+  exceptions  TimetableException[]
+  @@index([offeringId])
+  @@index([venueId])
+}
+
+// A one-off change to a single date: the class is cancelled or moved.
+model TimetableException {
+  id             String          @id @default(uuid()) @db.Uuid
+  institutionId  String          @db.Uuid
+  slotId         String          @db.Uuid
+  date           String
+  change         TimetableChange
+  newStartMinute Int?
+  newEndMinute   Int?
+  newVenueId     String?         @db.Uuid
+  note           String?
+  createdById    String          @db.Uuid
+  createdAt      DateTime        @default(now())
+
+  institution Institution   @relation(fields: [institutionId], references: [id])
+  slot        TimetableSlot @relation(fields: [slotId], references: [id])
+  newVenue    Venue?        @relation(fields: [newVenueId], references: [id])
+  @@unique([slotId, date])
+}
+
+model Material {
+  id            String       @id @default(uuid()) @db.Uuid
+  institutionId String       @db.Uuid
+  offeringId    String       @db.Uuid
+  lecturerId    String       @db.Uuid
+  title         String
+  description   String?
+  kind          MaterialKind
+  fileId        String?      @db.Uuid
+  url           String?
+  isArchived    Boolean      @default(false)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  institution Institution    @relation(fields: [institutionId], references: [id])
+  offering    CourseOffering @relation(fields: [offeringId], references: [id])
+  lecturer    Lecturer       @relation(fields: [lecturerId], references: [id])
+  file        StoredFile?    @relation(fields: [fileId], references: [id])
+  @@index([offeringId, isArchived])
+}
+
+model Announcement {
+  id            String               @id @default(uuid()) @db.Uuid
+  institutionId String               @db.Uuid
+  authorId      String               @db.Uuid
+  authorName    String
+  authorRole    String
+  audience      AnnouncementAudience
+  departmentId  String?              @db.Uuid
+  programmeId   String?              @db.Uuid
+  level         Int?
+  offeringId    String?              @db.Uuid
+  title         String
+  body          String
+  isEmergency   Boolean              @default(false)
+  expiresAt     DateTime?
+  createdAt     DateTime             @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  @@index([institutionId, createdAt])
+  @@index([offeringId])
+}
+
+model Notification {
+  id            String    @id @default(uuid()) @db.Uuid
+  institutionId String    @db.Uuid
+  userId        String    @db.Uuid
+  type          String
+  title         String
+  body          String
+  readAt        DateTime?
+  createdAt     DateTime  @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  user        User        @relation(fields: [userId], references: [id])
+  @@index([userId, readAt])
+}
+
+// ───────────── Timetable plans: drafts, review, approval, publication ─────────────
+enum TimetableKind {
+  ACADEMIC
+  EXAM
+}
+enum TimetableStatus {
+  DRAFT
+  REVIEW
+  PENDING_APPROVAL
+  APPROVED
+  PUBLISHED
+  REJECTED
+  SUPERSEDED
+}
+enum CorrectionKind {
+  CORRECTION
+  CONFLICT
+}
+enum CorrectionStatus {
+  OPEN
+  ADDRESSED
+  DECLINED
+}
+
+// One academic plan and one exam plan per semester. The versions inside it are never overwritten.
+model TimetablePlan {
+  id            String        @id @default(uuid()) @db.Uuid
+  institutionId String        @db.Uuid
+  kind          TimetableKind
+  semesterId    String        @db.Uuid
+  title         String
+  createdById   String        @db.Uuid
+  createdAt     DateTime      @default(now())
+
+  institution Institution       @relation(fields: [institutionId], references: [id])
+  semester    Semester          @relation(fields: [semesterId], references: [id])
+  versions    TimetableVersion[]
+  @@unique([semesterId, kind])
+}
+
+model TimetableVersion {
+  id              String          @id @default(uuid()) @db.Uuid
+  planId          String          @db.Uuid
+  versionNo       Int
+  status          TimetableStatus @default(DRAFT)
+  note            String?
+  changeSummary   Json?
+  createdById     String          @db.Uuid
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  reviewSentById  String?         @db.Uuid
+  reviewSentAt    DateTime?
+  submittedById   String?         @db.Uuid
+  submittedAt     DateTime?
+  decidedById     String?         @db.Uuid
+  decidedAt       DateTime?
+  decisionNote    String?
+  publishedById   String?         @db.Uuid
+  publishedAt     DateTime?
+
+  plan        TimetablePlan         @relation(fields: [planId], references: [id])
+  entries     TimetableEntry[]
+  documents   TimetableDocument[]
+  corrections TimetableCorrection[]
+  overrides   TimetableOverride[]
+  @@unique([planId, versionNo])
+  @@index([planId, status])
+}
+
+// One class (academic: weekly on a day) or one examination (exam: on a date).
+model TimetableEntry {
+  id           String   @id @default(uuid()) @db.Uuid
+  versionId    String   @db.Uuid
+  offeringId   String   @db.Uuid
+  dayOfWeek    Int?
+  date         String?
+  startMinute  Int
+  endMinute    Int
+  venueId      String?  @db.Uuid
+  studentGroup String?
+  notes        String?
+  sortOrder    Int      @default(0)
+
+  version  TimetableVersion       @relation(fields: [versionId], references: [id])
+  offering CourseOffering         @relation(fields: [offeringId], references: [id])
+  venue    Venue?                 @relation(fields: [venueId], references: [id])
+  staff    TimetableEntryStaff[]
+  @@index([versionId])
+}
+
+// Named lecturers or invigilators for one entry.
+model TimetableEntryStaff {
+  entryId    String @db.Uuid
+  lecturerId String @db.Uuid
+  role       String @default("INVIGILATOR")
+
+  entry    TimetableEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  lecturer Lecturer       @relation(fields: [lecturerId], references: [id])
+  @@id([entryId, lecturerId])
+}
+
+// The original uploaded file, kept exactly as received.
+model TimetableDocument {
+  id           String   @id @default(uuid()) @db.Uuid
+  versionId    String   @db.Uuid
+  fileId       String   @db.Uuid
+  uploadedById String   @db.Uuid
+  createdAt    DateTime @default(now())
+
+  version TimetableVersion @relation(fields: [versionId], references: [id])
+  file    StoredFile       @relation(fields: [fileId], references: [id])
+  @@index([versionId])
+}
+
+model TimetableCorrection {
+  id            String           @id @default(uuid()) @db.Uuid
+  versionId     String           @db.Uuid
+  lecturerId    String           @db.Uuid
+  entryId       String?          @db.Uuid
+  kind          CorrectionKind
+  message       String
+  status        CorrectionStatus @default(OPEN)
+  response      String?
+  respondedById String?          @db.Uuid
+  respondedAt   DateTime?
+  createdAt     DateTime         @default(now())
+
+  version  TimetableVersion @relation(fields: [versionId], references: [id])
+  lecturer Lecturer         @relation(fields: [lecturerId], references: [id])
+  @@index([versionId, status])
+}
+
+// An authorised person accepting a clash on purpose, with the reason on record.
+model TimetableOverride {
+  id           String   @id @default(uuid()) @db.Uuid
+  versionId    String   @db.Uuid
+  conflictKey  String
+  reason       String
+  overriddenById String @db.Uuid
+  createdAt    DateTime @default(now())
+
+  version TimetableVersion @relation(fields: [versionId], references: [id])
+  @@unique([versionId, conflictKey])
+}
+
+// ───────────── Phase 6: grading, results, transcripts ─────────────
+enum ResultStatus {
+  DRAFT
+  SUBMITTED
+  REVIEWED
+  APPROVED
+  PUBLISHED
+  RETURNED
+}
+
+// A new scale replaces the old one for future results. Published results keep the grade they were given.
+model GradingScale {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @db.Uuid
+  name          String
+  isActive      Boolean  @default(true)
+  createdById   String?  @db.Uuid
+  createdAt     DateTime @default(now())
+
+  institution Institution @relation(fields: [institutionId], references: [id])
+  bands       GradeBand[]
+  sheets      ResultSheet[]
+  @@index([institutionId, isActive])
+}
+
+model GradeBand {
+  id       String  @id @default(uuid()) @db.Uuid
+  scaleId  String  @db.Uuid
+  grade    String
+  minScore Float
+  points   Float
+  isPass   Boolean
+
+  scale GradingScale @relation(fields: [scaleId], references: [id], onDelete: Cascade)
+  @@index([scaleId])
+}
+
+// One sheet of results per course offering: continuous assessment plus exam for each registered student.
+model ResultSheet {
+  id            String       @id @default(uuid()) @db.Uuid
+  institutionId String       @db.Uuid
+  offeringId    String       @unique @db.Uuid
+  scaleId       String       @db.Uuid
+  caMax         Int
+  examMax       Int
+  status        ResultStatus @default(DRAFT)
+  returnNote    String?
+  submittedById String?      @db.Uuid
+  submittedAt   DateTime?
+  reviewedById  String?      @db.Uuid
+  reviewedAt    DateTime?
+  reviewNote    String?
+  approvedById  String?      @db.Uuid
+  approvedAt    DateTime?
+  publishedById String?      @db.Uuid
+  publishedAt   DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  institution Institution    @relation(fields: [institutionId], references: [id])
+  offering    CourseOffering @relation(fields: [offeringId], references: [id])
+  scale       GradingScale   @relation(fields: [scaleId], references: [id])
+  entries     ResultEntry[]
+  amendments  ResultAmendment[]
+  @@index([institutionId, status])
+}
+
+model ResultEntry {
+  id        String   @id @default(uuid()) @db.Uuid
+  sheetId   String   @db.Uuid
+  studentId String   @db.Uuid
+  ca        Float?
+  exam      Float?
+  total     Float?
+  grade     String?
+  points    Float?
+  isPass    Boolean?
+  updatedAt DateTime @updatedAt
+
+  sheet      ResultSheet       @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  student    Student           @relation(fields: [studentId], references: [id])
+  amendments ResultAmendment[]
+  @@unique([sheetId, studentId])
+  @@index([studentId])
+}
+
+// Every change to a published result. The original is never lost.
+model ResultAmendment {
+  id            String   @id @default(uuid()) @db.Uuid
+  sheetId       String   @db.Uuid
+  entryId       String   @db.Uuid
+  before        Json
+  after         Json
+  reason        String
+  requestedById String   @db.Uuid
+  createdAt     DateTime @default(now())
+
+  sheet ResultSheet @relation(fields: [sheetId], references: [id])
+  entry ResultEntry @relation(fields: [entryId], references: [id])
+  @@index([entryId])
+}
+
+// ───────────── Attendance appeals: the student asks, the lecturer decides ─────────────
+enum AppealStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+model AttendanceAppeal {
+  id              String       @id @default(uuid()) @db.Uuid
+  institutionId   String       @db.Uuid
+  sessionId       String       @db.Uuid
+  studentId       String       @db.Uuid
+  recordId        String       @unique @db.Uuid
+  fromStatus      String
+  requestedStatus String
+  reason          String
+  status          AppealStatus @default(PENDING)
+  response        String?
+  finalStatus     String?
+  decidedById     String?      @db.Uuid
+  decidedAt       DateTime?
+  createdAt       DateTime     @default(now())
+
+  institution Institution      @relation(fields: [institutionId], references: [id])
+  session     AttendanceSession @relation(fields: [sessionId], references: [id])
+  student     Student          @relation(fields: [studentId], references: [id])
+  record      AttendanceRecord @relation(fields: [recordId], references: [id])
+  @@index([sessionId, status])
+  @@index([studentId])
+}

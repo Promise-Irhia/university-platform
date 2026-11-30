@@ -12,3 +12,6 @@ backend/uploads
 *.dump
 *.bak
 test-accounts*.csv
+
+# The app is its own repository
+mobile/

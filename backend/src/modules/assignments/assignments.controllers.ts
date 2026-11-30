@@ -58,6 +58,6 @@ export class FilesController {
       'Content-Disposition': `${f.inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.originalName)}`,
       'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
     });
-    return new StreamableFile(this.files.stream(f.key));
+    return new StreamableFile(await this.files.stream(f.key));
   }
 }

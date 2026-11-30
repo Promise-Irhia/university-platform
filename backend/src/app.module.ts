@@ -13,6 +13,7 @@ import { AnnouncementsModule } from './modules/announcements/announcements.modul
 import { MaterialsModule } from './modules/materials/materials.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { TimetablePlansModule } from './modules/timetable-plans/plans.module';
+import { MailModule } from './modules/mail/mail.module';
 import { ResultsModule } from './modules/results/results.module';
 import { TimetableModule } from './modules/timetable/timetable.module';
 import { AuditModule } from './modules/audit/audit.module';
@@ -44,7 +45,7 @@ class HealthController {
     ConfigModule.forRoot({ isGlobal: true }),
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 120 }]),
     DatabaseModule, AuditModule, GovernanceModule, IdGenerationModule, AuthModule, UsersModule,
-    InstitutionModule, PeopleModule, AcademicModule, AttendanceModule, AssignmentsModule, AdminExtrasModule, NotificationsModule, TimetableModule, TimetablePlansModule, ResultsModule, MaterialsModule, AnnouncementsModule,
+    InstitutionModule, PeopleModule, AcademicModule, AttendanceModule, AssignmentsModule, AdminExtrasModule, NotificationsModule, MailModule, TimetableModule, TimetablePlansModule, ResultsModule, MaterialsModule, AnnouncementsModule,
   ],
   controllers: [RootController, HealthController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

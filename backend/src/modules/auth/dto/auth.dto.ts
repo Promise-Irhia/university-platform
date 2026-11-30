@@ -23,7 +23,8 @@ export class ForgotPasswordDto {
   @lower() @IsEmail() email: string;
 }
 export class ResetPasswordDto {
-  @IsString() @IsNotEmpty() token: string;
+  @lower() @IsEmail() email: string;
+  @IsString() @IsNotEmpty() @MaxLength(20) code: string;
   @IsString() @MinLength(10) @MaxLength(72) newPassword: string;
 }
 

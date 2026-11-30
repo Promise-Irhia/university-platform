@@ -1,32 +1,23 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
-import { createReadStream, promises as fs } from 'fs';
-import * as path from 'path';
 import { PrismaService } from '../../database/prisma.service';
+import { makeStorage, StorageDriver } from './storage.driver';
 import { validateUpload } from './upload.util';
 
 export interface UploadedFileLike { originalname: string; buffer: Buffer; size: number }
 
 @Injectable()
 export class FilesService {
-  constructor(private prisma: PrismaService) {}
+  private driver: StorageDriver;
+  constructor(private prisma: PrismaService) { this.driver = makeStorage(); }
 
-  private root() { return path.resolve(process.env.UPLOAD_DIR || path.join(process.cwd(), 'uploads')); }
   private maxBytes() { return (Number(process.env.MAX_UPLOAD_MB) || 10) * 1024 * 1024; }
-  private resolvePath(key: string) {
-    const root = this.root();
-    const p = path.resolve(root, key);
-    if (!p.startsWith(root + path.sep)) throw new ForbiddenException(); // never leave the upload folder
-    return p;
-  }
 
-  /** Validates, stores on disk, and records metadata. Not scanned for malware: see README. */
+  /** Validates, stores (local disk or Backblaze B2), and records metadata. Not scanned for malware: see README. */
   async save(institutionId: string, uploadedById: string, folder: string, file: UploadedFileLike | undefined) {
     const v = validateUpload(file, this.maxBytes());
     const key = `${institutionId}/${folder}/${randomUUID()}.${v.ext}`;
-    const full = this.resolvePath(key);
-    await fs.mkdir(path.dirname(full), { recursive: true });
-    await fs.writeFile(full, file!.buffer, { flag: 'wx' });
+    await this.driver.put(key, file!.buffer, v.mime);
     return this.prisma.storedFile.create({
       data: {
         institutionId, key, originalName: file!.originalname.slice(0, 200), mimeType: v.mime, sizeBytes: file!.size,
@@ -58,8 +49,9 @@ export class FilesService {
     return { ...f, inline: ['application/pdf', 'image/png', 'image/jpeg'].includes(f.mimeType) };
   }
 
-  stream(key: string) { return createReadStream(this.resolvePath(key)); }
+  /** The file is streamed through this server, so access stays behind the signed link and the bucket can stay private. */
+  async stream(key: string) { return this.driver.get(key); }
 
   /** The stored bytes, for reading an uploaded spreadsheet or Word file. */
-  readBuffer(key: string) { return fs.readFile(this.resolvePath(key)); }
+  readBuffer(key: string) { return this.driver.read(key); }
 }

@@ -14,6 +14,9 @@ import { signLink, verifyLink } from '../../common/signed-link';
 import { ChangePasswordDto, ForgotPasswordDto, LoginDto, MfaLoginDto, RegisterDto, ResetPasswordDto } from './dto/auth.dto';
 import { MfaService } from './mfa.service';
 import { passwordProblem } from './password-policy';
+import { MailService } from '../mail/mail.service';
+import { resetEmailContent } from '../mail/mail.templates';
+import { formatResetCode, generateResetCode, normaliseResetCode } from './reset-code';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const MAX_FAILED = 5;
@@ -29,7 +32,7 @@ export class AuthService {
   private readonly logger = new Logger(AuthService.name);
   constructor(
     private prisma: PrismaService, private jwt: JwtService,
-    private ids: IdGenerationService, private audit: AuditService, private mfa: MfaService,
+    private ids: IdGenerationService, private audit: AuditService, private mfa: MfaService, private mail: MailService,
   ) {}
 
   private async institutionId(): Promise<string> {
@@ -233,35 +236,51 @@ export class AuthService {
     return { message: 'Password changed. Your other devices were signed out.' };
   }
 
+  /** Sends a short code by email. The answer is always the same, so nobody can use it to find out who has an account. */
   async forgotPassword(dto: ForgotPasswordDto) {
+    const generic = { message: 'If that account exists, an email with a reset code has been sent. It works for 30 minutes.' };
     const institutionId = await this.institutionId();
     const user = await this.prisma.user.findUnique({ where: { institutionId_email: { institutionId, email: dto.email } } });
-    if (user && user.status === 'ACTIVE') {
-      const token = randomBytes(32).toString('hex');
-      await this.prisma.passwordResetToken.create({
-        data: { userId: user.id, tokenHash: sha(token), expiresAt: new Date(Date.now() + 30 * 60000) },
-      });
-      // No email/SMS provider is configured yet: the token is printed to the server console.
-      this.logger.warn(`[DEV] Password reset token for ${user.email}: ${token}`);
-    }
-    return { message: 'If that account exists, a reset message has been sent.' };
+    if (!user || user.status !== 'ACTIVE') return generic;
+    // At most 3 codes an hour per account, so nobody can flood a person's inbox.
+    const recent = await this.prisma.passwordResetToken.count({ where: { userId: user.id, createdAt: { gt: new Date(Date.now() - 3600000) } } });
+    if (recent >= 3) return generic;
+    const code = generateResetCode();
+    await this.prisma.$transaction([
+      this.prisma.passwordResetToken.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: new Date() } }), // an older code stops working
+      this.prisma.passwordResetToken.create({ data: { userId: user.id, tokenHash: sha(code), expiresAt: new Date(Date.now() + 30 * 60000) } }),
+    ]);
+    const inst = await this.prisma.institution.findUnique({ where: { id: institutionId }, select: { name: true } });
+    const sent = await this.mail.send({ to: user.email, ...resetEmailContent(formatResetCode(code), inst?.name ?? 'the university', 30) });
+    // On your own PC only, when email is not set up, the code is shown in the server window so you can still test. Never on a live server.
+    if (!sent && process.env.NODE_ENV !== 'production') this.logger.warn(`[DEV] Email is not set up. Reset code for ${user.email}: ${formatResetCode(code)}`);
+    await this.audit.log({ institutionId, actorUserId: user.id, action: 'auth.password_reset_requested', entityType: 'User', entityId: user.id, outcome: sent ? 'SUCCESS' : 'FAILED' });
+    return generic;
   }
 
   async resetPassword(dto: ResetPasswordDto) {
-    const record = await this.prisma.passwordResetToken.findFirst({
-      where: { tokenHash: sha(dto.token), usedAt: null, expiresAt: { gt: new Date() } },
-    });
-    if (!record) throw new BadRequestException('Invalid or expired token');
-    const target = await this.prisma.user.findUnique({ where: { id: record.userId }, select: { email: true } });
-    const weak = passwordProblem(dto.newPassword, target?.email);
+    const bad = new BadRequestException('That code is not valid, or it has expired. Ask for a new one.');
+    const institutionId = await this.institutionId();
+    const user = await this.prisma.user.findUnique({ where: { institutionId_email: { institutionId, email: dto.email } } });
+    if (!user || user.status !== 'ACTIVE') throw bad;
+    const active = await this.prisma.passwordResetToken.findFirst({ where: { userId: user.id, usedAt: null, expiresAt: { gt: new Date() } }, orderBy: { createdAt: 'desc' } });
+    if (!active) throw bad;
+    const given = Buffer.from(sha(normaliseResetCode(dto.code))), want = Buffer.from(active.tokenHash);
+    if (given.length !== want.length || !timingSafeEqual(given, want)) {
+      // Five wrong tries and the code is dead, so it cannot be guessed.
+      const attempts = active.attempts + 1;
+      await this.prisma.passwordResetToken.update({ where: { id: active.id }, data: attempts >= 5 ? { attempts, usedAt: new Date() } : { attempts } });
+      throw bad;
+    }
+    const weak = passwordProblem(dto.newPassword, user.email);
     if (weak) throw new BadRequestException(weak);
     const passwordHash = await bcrypt.hash(dto.newPassword, 12);
     await this.prisma.$transaction(async (tx) => {
-      const u = await tx.user.update({ where: { id: record.userId }, data: { passwordHash, failedLogins: 0, lockedUntil: null, mustChangePassword: false, passwordChangedAt: new Date() } });
-      await tx.passwordResetToken.update({ where: { id: record.id }, data: { usedAt: new Date() } });
+      const u = await tx.user.update({ where: { id: user.id }, data: { passwordHash, failedLogins: 0, lockedUntil: null, mustChangePassword: false, passwordChangedAt: new Date() } });
+      await tx.passwordResetToken.update({ where: { id: active.id }, data: { usedAt: new Date() } });
       await tx.session.updateMany({ where: { userId: u.id, revokedAt: null }, data: { revokedAt: new Date() } });
       await this.audit.log({ institutionId: u.institutionId, actorUserId: u.id, action: 'auth.password_reset', entityType: 'User', entityId: u.id }, tx);
     }, { timeout: 15000 });
-    return { message: 'Password updated. Please log in.' };
+    return { message: 'Password updated. Please sign in.' };
   }
 }
